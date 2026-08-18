@@ -1,0 +1,136 @@
+import React, { useRef, useState, useEffect } from 'react';
+import { ACCEPTED_CERTIFICATE_TYPES, MAX_CERTIFICATE_BYTES, CertificatePayload, fileToCertificatePayload } from '../api';
+
+const ACCEPT_ATTR = '.jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf';
+
+export interface ExistingCertificate {
+  originalName: string | null;
+  mimeType: string | null;
+  viewUrl: string;
+  downloadUrl: string;
+}
+
+export type CertificateFieldValue =
+  | { kind: 'unchanged' }
+  | { kind: 'removed' }
+  | { kind: 'new'; payload: CertificatePayload; previewUrl: string | null; fileName: string; mimeType: string };
+
+export function CertificateField({
+  existing,
+  value,
+  onChange,
+}: {
+  existing: ExistingCertificate | null;
+  value: CertificateFieldValue;
+  onChange: (value: CertificateFieldValue) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Revoke object URLs we created so we don't leak memory across selections.
+  useEffect(() => {
+    return () => {
+      if (value.kind === 'new' && value.previewUrl) URL.revokeObjectURL(value.previewUrl);
+    };
+  }, [value]);
+
+  async function handleFile(file: File) {
+    setError(null);
+    if (!ACCEPTED_CERTIFICATE_TYPES.includes(file.type)) {
+      setError('Unsupported file type. Use JPG, PNG, WEBP, or PDF.');
+      return;
+    }
+    if (file.size > MAX_CERTIFICATE_BYTES) {
+      setError(`File is too large. Maximum size is ${MAX_CERTIFICATE_BYTES / (1024 * 1024)}MB.`);
+      return;
+    }
+    const payload = await fileToCertificatePayload(file);
+    const previewUrl = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
+    onChange({ kind: 'new', payload, previewUrl, fileName: file.name, mimeType: file.type });
+  }
+
+  const showingExisting = value.kind === 'unchanged' && !!existing;
+  const showingNew = value.kind === 'new';
+  const showingNothing = !showingExisting && !showingNew;
+
+  return (
+    <div className="field">
+      <label>Certificate / Document</label>
+      {error && <div className="form-error" style={{ marginBottom: 8 }}>{error}</div>}
+
+      {showingNothing && (
+        <div className="cert-empty">
+          <span>No certificate uploaded</span>
+          <button type="button" className="btn btn-secondary" onClick={() => inputRef.current?.click()}>
+            Upload certificate
+          </button>
+        </div>
+      )}
+
+      {showingExisting && existing && (
+        <div className="cert-preview-row">
+          {existing.mimeType?.startsWith('image/') ? (
+            <img src={existing.viewUrl} alt="Certificate preview" className="cert-thumb" />
+          ) : (
+            <div className="cert-thumb cert-thumb-pdf">PDF</div>
+          )}
+          <div className="cert-meta">
+            <div className="cert-name">{existing.originalName || 'Certificate'}</div>
+            <div className="cert-links">
+              <a href={existing.viewUrl} target="_blank" rel="noreferrer">
+                View certificate
+              </a>
+              <a href={existing.downloadUrl}>Download</a>
+              <button type="button" className="btn-ghost btn" onClick={() => onChange({ kind: 'removed' })}>
+                Remove
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showingNew && value.kind === 'new' && (
+        <div className="cert-preview-row">
+          {value.previewUrl ? (
+            <img src={value.previewUrl} alt="Selected certificate preview" className="cert-thumb" />
+          ) : (
+            <div className="cert-thumb cert-thumb-pdf">PDF</div>
+          )}
+          <div className="cert-meta">
+            <div className="cert-name">{value.fileName}</div>
+            <div className="cert-links">
+              <button type="button" className="btn-ghost btn" onClick={() => inputRef.current?.click()}>
+                Replace
+              </button>
+              <button type="button" className="btn-ghost btn" onClick={() => onChange({ kind: existing ? 'removed' : 'unchanged' })}>
+                Remove
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {value.kind === 'removed' && (
+        <div className="cert-empty">
+          <span>Certificate will be removed on save</span>
+          <button type="button" className="btn btn-secondary" onClick={() => inputRef.current?.click()}>
+            Upload certificate
+          </button>
+        </div>
+      )}
+
+      <input
+        ref={inputRef}
+        type="file"
+        accept={ACCEPT_ATTR}
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) handleFile(file);
+          e.target.value = '';
+        }}
+      />
+      <div className="form-note">Optional. JPG, PNG, WEBP, or PDF, up to 5MB.</div>
+    </div>
+  );
+}
