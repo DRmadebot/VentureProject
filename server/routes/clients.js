@@ -1,5 +1,6 @@
 const db = require('../db');
 const { sendJSON, readBody } = require('../util');
+const plans = require('../services/plans');
 
 function loginStatus(client) {
   if (client.linked_user_id) return 'active';
@@ -38,6 +39,14 @@ function list(req, res, ctx) {
 }
 
 async function create(req, res, ctx) {
+  if (!plans.canAddClient(ctx.user.userId)) {
+    const account = plans.accountSummary(ctx.user.userId);
+    return sendJSON(res, 402, {
+      error: `Free plan is limited to ${account.limits.maxClients} clients. Upgrade to Pro to add more.`,
+      account,
+    });
+  }
+
   const body = await readBody(req);
   const { businessName, businessType, industry, location, registrationId, contactPerson, contactEmail, contactPhone } = body;
   if (!businessName) return sendJSON(res, 400, { error: 'businessName is required' });

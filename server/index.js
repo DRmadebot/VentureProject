@@ -11,6 +11,9 @@ const clientRoutes = require('./routes/clients');
 const complianceRoutes = require('./routes/compliance');
 const dashboardRoutes = require('./routes/dashboard');
 const portalRoutes = require('./routes/portal');
+const aiRoutes = require('./routes/ai');
+const accountRoutes = require('./routes/account');
+const exportRoutes = require('./routes/export');
 
 const PORT = process.env.PORT || 8787;
 const WEB_DIST = path.join(__dirname, '..', 'web', 'dist');
@@ -35,6 +38,15 @@ const requireAccountant = requireRole('accountant');
 // accountant's invite. Same role, same routes, either way — see
 // DATA_MODEL.md "Role unification".
 const requireOwner = requireRole('owner');
+
+// Some routes (AI analysis, account/billing info) are identical for both
+// roles — just needs *a* logged-in user, not a specific one.
+function requireAuth(handler) {
+  return (req, res, ctx, ...params) => {
+    if (!ctx.user) return sendJSON(res, 401, { error: 'Not authenticated' });
+    return handler(req, res, ctx, ...params);
+  };
+}
 
 // --- route table -------------------------------------------------------------
 // [method, regex, handler]. Named groups become positional params, passed
@@ -66,6 +78,7 @@ const routes = [
   ['GET', /^\/api\/clients\/(\d+)\/items\/(\d+)\/certificate$/, requireAccountant(complianceRoutes.getCertificate)],
 
   ['GET', /^\/api\/dashboard\/summary$/, requireAccountant(dashboardRoutes.summary)],
+  ['GET', /^\/api\/dashboard\/export\.csv$/, requireAccountant(exportRoutes.accountantExport)],
 
   // --- Owner: self-service business + compliance items ---
   // No id ever comes from the request — resolved via the caller's own
@@ -80,6 +93,15 @@ const routes = [
   ['PUT', /^\/api\/business\/items\/(\d+)$/, requireOwner((req, res, ctx, itemId) => complianceRoutes.update(req, res, ctx, undefined, itemId))],
   ['DELETE', /^\/api\/business\/items\/(\d+)$/, requireOwner((req, res, ctx, itemId) => complianceRoutes.remove(req, res, ctx, undefined, itemId))],
   ['GET', /^\/api\/business\/items\/(\d+)\/certificate$/, requireOwner((req, res, ctx, itemId, query) => complianceRoutes.getCertificate(req, res, ctx, undefined, itemId, query))],
+  ['GET', /^\/api\/business\/health$/, requireOwner(complianceRoutes.myHealth)],
+  ['GET', /^\/api\/business\/export\.csv$/, requireOwner(exportRoutes.ownerExport)],
+
+  // --- AI (Feature 1-8) — available to either role ---
+  ['POST', /^\/api\/ai\/analyze-certificate$/, requireAuth(aiRoutes.analyzeCertificate)],
+
+  // --- Account / subscription tier (Free / Pro) — available to either role ---
+  ['GET', /^\/api\/account$/, requireAuth(accountRoutes.getAccount)],
+  ['POST', /^\/api\/account\/plan$/, requireAuth(accountRoutes.setPlan)],
 
   // Legacy path, kept working for backward compatibility — same data as
   // GET /api/business now covers, in the original read-only shape.

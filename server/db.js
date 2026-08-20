@@ -207,8 +207,16 @@ function migrateComplianceItemColumns() {
   addColumnIfMissing('compliance_items', 'category', 'category TEXT');
 }
 
+// 4. users: subscription tier + a simple lifetime AI-analysis usage counter
+//    (illustrative gating for Free/Pro — see README "Subscription tiers").
+function migrateSubscriptionColumns() {
+  addColumnIfMissing('users', 'subscription_tier', "subscription_tier TEXT NOT NULL DEFAULT 'free'");
+  addColumnIfMissing('users', 'ai_analyses_used', 'ai_analyses_used INTEGER NOT NULL DEFAULT 0');
+}
+
 migrateUsersRole();
 migrateClientsAccountantNullable();
 migrateComplianceItemColumns();
+migrateSubscriptionColumns();
 
 module.exports = db;

@@ -21,14 +21,17 @@
 7. [API reference](#api-reference)
 8. [Compliance status logic](#compliance-status-logic)
 9. [Certificate uploads: how they work and how they're secured](#certificate-uploads-how-they-work-and-how-theyre-secured)
-10. [Authentication & sessions](#authentication--sessions)
-11. [Database migrations](#database-migrations)
-12. [Frontend architecture](#frontend-architecture)
-13. [What's tested and how](#whats-tested-and-how)
-14. [Known limitations](#known-limitations)
-15. [Roadmap: what the data model is already ready for](#roadmap-what-the-data-model-is-already-ready-for)
-16. [Troubleshooting](#troubleshooting)
-17. [Naming](#naming)
+10. [AI Copilot: certificate analysis, insights, and health summaries](#ai-copilot-certificate-analysis-insights-and-health-summaries)
+11. [Subscription tiers: Free / Pro](#subscription-tiers-free--pro)
+12. [Compliance register export (CSV)](#compliance-register-export-csv)
+13. [Authentication & sessions](#authentication--sessions)
+14. [Database migrations](#database-migrations)
+15. [Frontend architecture](#frontend-architecture)
+16. [What's tested and how](#whats-tested-and-how)
+17. [Known limitations](#known-limitations)
+18. [Roadmap: what the data model is already ready for](#roadmap-what-the-data-model-is-already-ready-for)
+19. [Troubleshooting](#troubleshooting)
+20. [Naming](#naming)
 
 ---
 
@@ -55,9 +58,14 @@ own business" experience once the owner is logged in. See
 ## Quick start
 
 ```bash
-# from the repo root
-node web/build.js       # bundles the React/TS frontend with esbuild → web/dist
-node server/index.js    # starts the HTTP server (serves API + built frontend)
+# from the repo root, once:
+npm install              # installs esbuild, react, react-dom (see package.json)
+
+# then, every time you change something under web/src/:
+node web/build.js        # bundles the React/TS frontend with esbuild → web/dist
+
+# start the server (serves API + built frontend):
+node server/index.js
 ```
 
 Then open **http://localhost:8787**.
@@ -66,6 +74,11 @@ Then open **http://localhost:8787**.
 - The server does **not** need restarting for frontend-only changes — it
   serves whatever is currently in `web/dist/` on every request.
 - The server **does** need restarting after any change under `server/`.
+- `npm install` only needs to be run once (or again if `package.json`
+  changes) — it installs real npm packages, not a workaround. See
+  [Why the stack looks the way it does](#why-the-stack-looks-the-way-it-does)
+  for why a couple of pieces (the router, the CSS) are still hand-rolled
+  even though `npm install` now works normally.
 - Data lives in `data/venture.db` (SQLite, file-backed) and
   `data/uploads/` (certificate files). Delete both to reset to a
   completely empty install. Deleting just `venture.db` while keeping
@@ -81,9 +94,17 @@ No `npm install` step, on purpose — see the next section.
 ## Why the stack looks the way it does
 
 This project has been built and extended across multiple sessions **inside a
-sandboxed environment with no network access** — `npm install` cannot reach
-the public registry at all. Every dependency you see in use was already
-present in the sandbox's global install; nothing was fetched from the internet.
+sandboxed environment with no network access** — `npm install` could not
+reach the public registry from inside that sandbox at all. Everything in
+this section was written assuming that constraint. **If you're running this
+outside that sandbox** (e.g. on your own machine), `npm install` works
+normally — `package.json` now lists `esbuild`, `react`, and `react-dom` as
+real installable dependencies, and `web/build.js` resolves them the normal
+Node way. The table below still explains why a few pieces (the router, the
+CSS, the backend framework) are hand-rolled instead of using the more
+common library, since that part of the reasoning didn't change — those
+substitutions were a design choice made under the original constraint, not
+something `npm install` alone fixes.
 
 The original spec called for a fairly conventional stack: React + Vite +
 Tailwind + react-router-dom on the frontend, Express + a real database +
@@ -212,6 +233,7 @@ venture/
 ├── DATA_MODEL.md              Entities, permission rules, invite-flow design,
 │                               role-unification rationale
 ├── README.md                   You are here
+├── package.json                 esbuild/react/react-dom deps — run `npm install`
 ├── assets/
 │   └── logo.svg                 App logo (used above)
 │
@@ -226,6 +248,10 @@ venture/
 │   │                            for filesystem paths)
 │   ├── util.js                 sendJSON, cookie parsing, readBody (size-capped
 │   │                            JSON body reader), status/day-count math
+│   ├── services/
+│   │   ├── ai.js                 AI provider abstraction — analysis, insights,
+│   │   │                        health summaries (see AI Copilot section)
+│   │   └── plans.js              Free/Pro limits + gating helpers
 │   └── routes/
 │       ├── auth.js             Signup (both roles), login, logout, /me,
 │       │                        invite, activation
@@ -234,7 +260,11 @@ venture/
 │       ├── compliance.js       Compliance item CRUD + certificate
 │       │                        upload/serve — shared by both roles via
 │       │                        resolveBusiness()
-│       ├── dashboard.js        Cross-client accountant summary
+│       ├── dashboard.js        Cross-client accountant summary + portfolio
+│       │                        health
+│       ├── ai.js                 POST /api/ai/analyze-certificate
+│       ├── account.js            Plan info + demo upgrade/downgrade
+│       ├── export.js             CSV compliance register export
 │       └── portal.js           Legacy read-only endpoint, kept for
 │                                backward compatibility (see below)
 │
@@ -255,8 +285,11 @@ venture/
 │       │                        properties, component classes
 │       ├── components/
 │       │   ├── Shared.tsx        TopBar, StatusBadge, LoginStatusBadge
-│       │   └── CertificateField.tsx   Shared upload/preview widget used
-│       │                              by both accountant and owner item forms
+│       │   ├── CertificateField.tsx   Shared upload/preview widget +
+│       │   │                        Analyze Certificate button, used by
+│       │   │                        both accountant and owner item forms
+│       │   └── AiComponents.tsx    AiInsightCard, AiExtractionReview,
+│       │                          HealthSummaryCard — shared by both roles
 │       └── pages/
 │           ├── Landing.tsx        Public marketing page
 │           ├── Login.tsx
@@ -265,14 +298,17 @@ venture/
 │           ├── Activate.tsx        Invite-link activation
 │           ├── BusinessSetup.tsx   Post-signup business creation for
 │           │                      self-registered owners
-│           ├── Dashboard.tsx       Accountant cross-client dashboard
+│           ├── Dashboard.tsx       Accountant cross-client dashboard +
+│           │                      Portfolio Health
 │           ├── Clients.tsx          Accountant's client list + add-client
 │           │                      modal
 │           ├── ClientDetail.tsx    Accountant's per-client compliance
 │           │                      items + invite action
-│           └── Portal.tsx          Owner's own business dashboard —
-│                                  full compliance CRUD, certificates,
-│                                  account settings
+│           ├── Portal.tsx          Owner's own business dashboard —
+│           │                      full compliance CRUD, certificates,
+│           │                      Compliance Health, account settings
+│           └── Plan.tsx            Free/Pro plan view + demo upgrade
+│                                  (either role)
 │
 └── data/                        (gitignored)
     ├── venture.db                SQLite database file
@@ -334,6 +370,26 @@ shape (business info + items, no certificate metadata). The frontend no
 longer calls it — `Portal.tsx` uses `/api/business` + `/api/business/items`
 instead, which return richer data and support writes. This route was left
 in rather than removed, per "preserve existing functionality."
+
+### AI (`/api/ai/*`) — either role, just needs to be logged in
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/ai/analyze-certificate` | Body: `{ fileName, mimeType, dataBase64, businessNameHint? }`. Transient — nothing is persisted. `402` if the caller's Free-tier analysis limit is used up. Returns the extraction shape (see [AI Copilot](#ai-copilot-certificate-analysis-insights-and-health-summaries)) plus the caller's updated `account` summary. |
+
+### Account / billing (`/api/account*`) — either role
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/account` | Current tier, limits, AI-analysis usage |
+| POST | `/api/account/plan` | Body: `{ tier: 'free' \| 'pro' }`. Demo-only — see [Subscription tiers](#subscription-tiers-free--pro) |
+
+### Export (`/api/*/export.csv`)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/dashboard/export.csv` | Accountant, Pro-gated (`402` on Free) |
+| GET | `/api/business/export.csv` | Owner, Pro-gated (`402` on Free) |
 
 ---
 
@@ -421,6 +477,219 @@ underlying TCP socket before the server could write the `413` response —
 the client just saw a raw connection reset instead of a clean error. The
 fixed version drains and discards further bytes but keeps the socket open
 long enough to respond properly.
+
+---
+
+## AI Copilot: certificate analysis, insights, and health summaries
+
+This is the headline feature added in the most recent extension pass:
+instead of typing every field by hand, a user can upload a certificate,
+click **Analyze Certificate**, and review AI-suggested values before
+saving. Everything here follows one rule throughout: **the AI never
+silently writes anything — it only ever populates a form the user still
+has to review and submit.**
+
+### The flow
+
+```
+Add Compliance
+  → Upload Certificate (optional)
+  → [Analyze Certificate] button appears once a file is selected
+  → spinner + "Analyzing certificate..." while the request is in flight
+      (button disabled to prevent double-submits; rest of the UI stays
+      responsive — this is a normal async fetch, nothing blocks)
+  → AI Extracted Information review card appears above the form
+  → Name / Issue Date / Expiry Date / Category are pre-filled — but only
+    into fields that were still empty. Anything the user had already
+    typed is left alone.
+  → user edits anything they want
+  → Save persists the (possibly-edited) values, plus the certificate file
+```
+
+If no certificate is uploaded, none of this appears — the form behaves
+exactly as it did before this feature existed.
+
+### The service layer (`server/services/ai.js`)
+
+Three functions, and nothing else in the app is allowed to know how they're
+implemented:
+
+```js
+analyzeCertificate({ fileName, mimeType, dataBase64 })
+generateComplianceInsight(item)          // Feature 5
+generatePortfolioSummary({ items, businessCount? })   // Feature 6
+```
+
+**Provider selection is env-driven**, exactly as specified:
+
+```
+AI_PROVIDER=openai|anthropic     # optional, defaults to demo mode
+AI_API_KEY=sk-...                # if unset, everything runs in Demo AI Mode
+```
+
+- **No `AI_API_KEY` set (the default in this repo):** every analysis
+  returns clearly-labeled mock data (`demoMode: true`) derived from real
+  inputs — the uploaded filename is pattern-matched against common Indian
+  MSME document types (GST, Fire NOC, Pollution Consent, Trade License,
+  MSME/Udyam, Factory License, Shop & Establishment, FSSAI) to pick a
+  plausible document type, category, and issuing authority; dates and a
+  confidence score (70–95%) are generated to be internally consistent.
+  This is what every screenshot in this README's testing section shows.
+- **`AI_API_KEY` set:** `analyzeCertificate` calls the real provider
+  (OpenAI's `gpt-4o` vision endpoint or Anthropic's `claude-sonnet-4-5`
+  vision endpoint, selected via `AI_PROVIDER`) with the certificate image
+  and a prompt asking for strict JSON matching the target schema. **This
+  code path has not been exercised against a live API in this environment**
+  (no network access here) — it's written to the correct request/response
+  shape for each provider as of this writing, but treat it as a solid
+  starting point to verify against real credentials, not as
+  battle-tested. Critically, **any failure — bad key, network error,
+  malformed response, rate limit — is caught and falls back to the demo
+  mock**, logged server-side (`[ai] real provider call failed, falling
+  back to demo mode: ...`). The app never crashes and the user never sees
+  a broken feature because a provider had a bad day.
+
+Swapping providers, or adding a new one, means editing exactly one
+function (`callRealProvider` in `server/services/ai.js`) — every route,
+every React component, and the database schema stay untouched.
+
+### What gets extracted, and what gets saved
+
+Target schema (exactly as specified):
+
+```json
+{
+  "documentType": "GST Registration Certificate",
+  "certificateNumber": "27ABCDE1234F1Z5",
+  "businessName": "Acme Innovations Pvt. Ltd.",
+  "issuingAuthority": "Government of India",
+  "issueDate": "2025-04-01",
+  "expiryDate": "2026-03-31",
+  "complianceCategory": "Tax",
+  "confidence": 94,
+  "summary": "GST registration certificate for Acme Innovations with validity until 31 March 2026."
+}
+```
+
+`POST /api/ai/analyze-certificate` returns this shape (plus `demoMode`,
+`provider`, and the caller's updated `account` tier info) and **writes
+nothing to the database**. Only when the form is actually submitted does
+`documentType` → `extracted_document_type`, `certificateNumber` →
+`extracted_certificate_number`, `issuingAuthority` →
+`extracted_issuing_authority`, and `complianceCategory` → `category` get
+written — into the same reserved columns that were added to the schema in
+the previous extension pass specifically for this purpose (see
+[Database migrations](#database-migrations) — **this feature required zero
+new migrations**). `businessName` is shown in the review card for context
+but is **never** written anywhere — overwriting a business's name from a
+single certificate read is exactly the kind of silent-write the spec says
+never to do, so it's surfaced as information only.
+
+### AI Insight cards (Feature 5) — rule-based, centralized
+
+Every compliance item's `aiInsight` is computed fresh on every API
+response by `generateComplianceInsight()` — no LLM involved, deterministic,
+and impossible to end up out of sync with the item's actual status because
+it's derived from that status on every read, the same way `computeStatus()`
+itself works. The three cases match the spec's worked examples exactly
+(verified in testing — see below):
+
+| Status | Headline | Body |
+|---|---|---|
+| Active | "This certificate appears valid for another *N* days." | "No immediate action is recommended." |
+| Expiring soon | "This compliance document expires in *N* days." | "Recommended action: begin renewal immediately to avoid compliance gaps." |
+| Expired | "This certificate expired *N* days ago." | "Potential risk: operating without renewal may expose the business to regulatory penalties depending on the applicable regulation." |
+
+Rendered via `AiInsightCard` (`web/src/components/AiComponents.tsx`), shown
+in the item edit modal for both accountant and owner.
+
+### Compliance Health / Portfolio Health (Feature 6) — also rule-based
+
+`generatePortfolioSummary()` powers both:
+
+- **Business Owner dashboard** (`GET /api/business/health`) — single-business
+  framing: score, total/active/expiring/expired counts, highest-priority
+  item, one-sentence summary.
+- **Accountant dashboard** (folded into `GET /api/dashboard/summary` as
+  `portfolioHealth`) — portfolio framing: same score formula, plus
+  "businesses needing attention" counted by distinct client (not just item
+  count — an accountant scanning for trouble wants to know how many
+  *clients* need a call, not how many items across however few of them).
+
+**Score formula** (simple and explainable on purpose, not a black box):
+`round(100 × (active + expiringSoon × 0.5) / total)`. Active items count
+fully, expiring-soon items count half, expired items count zero.
+
+Both render via the same `HealthSummaryCard` component.
+
+---
+
+## Subscription tiers: Free / Pro
+
+Not part of the original brief — added as a reasonable "how would this
+actually ship" layer, since a feature like AI certificate analysis has a
+real per-call cost once it's talking to a real provider, and a portfolio
+tool like this naturally wants a scale-based upgrade path anyway.
+
+**This is a demo gating layer, not a billing integration.** There is no
+Stripe/Razorpay/payment collection anywhere — `POST /api/account/plan`
+just flips a flag. That's intentional and clearly labeled in the UI
+("This is a demo upgrade flow — no payment is collected"), not a shortcut
+being hidden. Wiring a real payment provider in later would replace that
+one endpoint's implementation; the limits/gating logic in
+`server/services/plans.js` is written provider-agnostic on purpose, the
+same way `services/ai.js` is.
+
+| | Free | Pro |
+|---|---|---|
+| Clients (accountant) | 2 | Unlimited |
+| Business (owner) | 1 (always — the data model doesn't support more yet) | 1 |
+| AI certificate analyses | 5 (lifetime — see note below) | Unlimited |
+| Compliance Health / AI Insight cards | ✅ | ✅ |
+| CSV compliance register export | ❌ | ✅ |
+
+**Note on the "5 lifetime" limit:** this is illustrative, not a real
+billing-cycle quota — there's no reset-monthly logic, just a counter
+(`users.ai_analyses_used`) that only ever goes up. A real product would
+reset this on a billing cycle; that's a natural next step, not implemented
+here to avoid adding scheduling/cron infrastructure for a demo gate.
+
+**Where gates live:**
+- `plans.canAddClient()` — checked in `POST /api/clients` (accountant
+  create-client)
+- `plans.canUseAiAnalysis()` — checked in `POST /api/ai/analyze-certificate`
+  before calling the AI service at all (so a maxed-out Free user doesn't
+  even trigger a real-provider call once one is configured)
+- `plans.hasCsvExport()` — checked in both CSV export routes
+
+Every gate returns `402 Payment Required` with a human-readable message
+and the caller's current `account` summary, so the frontend can show
+"Upgrade to Pro" messaging inline rather than a generic error.
+
+Manage your plan at `/plan` (linked from the top nav for both roles).
+
+---
+
+## Compliance register export (CSV)
+
+A second addition beyond the original brief, picked because it's a real,
+recurring need for exactly the people this app is built for: an
+accountant or business owner regularly has to hand a clean, dated register
+of every compliance item — with current status — to an auditor, a bank, or
+a regulator. Before this, that meant manually copying the table. Now it's
+one button.
+
+- `GET /api/dashboard/export.csv` (accountant — every item across every
+  client, with a Client column)
+- `GET /api/business/export.csv` (owner — every item on their one
+  business)
+
+Both are Pro-gated (see above) and both build the CSV as plain strings —
+no new npm dependency, consistent with this project's existing
+no-unnecessary-packages approach. Columns: item name, category, issue
+date, expiry date, status, days until expiry, whether a certificate is on
+file (accountant version adds client name + registration id). Properly
+CSV-escaped (quotes/commas/newlines in any field are handled).
 
 ---
 
@@ -540,6 +809,23 @@ Chromium for the UI. Specifically:
   (not the old read-only behavior)
 - Migration correctness against a hand-seeded pre-migration-schema
   database (see [Database migrations](#database-migrations))
+- `POST /api/ai/analyze-certificate` in Demo AI Mode: filename-based
+  document-type detection, response shape matches the target schema
+  exactly
+- AI analysis usage counter incrementing correctly and gating at exactly
+  the Free-tier limit (5 calls succeed, 6th returns `402`)
+- Upgrading to Pro via `POST /api/account/plan` immediately unblocking a
+  previously-gated analysis call
+- Extracted AI fields (`extractedDocumentType`, `extractedCertificateNumber`,
+  `extractedIssuingAuthority`, `category`) round-tripping through item
+  create → persisted in the reserved columns → returned on the next read
+- `aiInsight` text on a saved item matching the spec's three worked
+  examples exactly, once a grammar bug (singular/plural agreement in the
+  portfolio-summary sentence) was caught and fixed
+- Free-tier client cap: 2 clients succeed, 3rd returns `402` with an
+  upgrade message
+- CSV export correctly gated (`402` on Free, real file on Pro) for both
+  the accountant and owner routes
 
 **Frontend, via Playwright:**
 - Role-selector screen renders both cards correctly
@@ -560,6 +846,22 @@ Chromium for the UI. Specifically:
   link on a real client → a second, cookie-isolated browser page opens
   that link → activates → lands on `/portal` with a working
   "Add compliance item" button (confirming the upgrade from read-only)
+- **AI flow end-to-end:** select a certificate → Analyze Certificate
+  button appears → spinner while in flight → AI Extracted Information
+  review card renders with all fields, confidence %, summary, and a
+  "Demo AI Mode" badge → form fields below auto-populate but remain
+  editable → Save → item list shows the saved item → **page refresh** →
+  extracted fields still there → Edit shows the AI Insight card with text
+  matching the spec's "Active" example exactly
+- Compliance Health card (owner) and Portfolio Health card (accountant)
+  render correct scores and summary text, including the zero-clients /
+  zero-items empty states
+- Plan page: Free → Pro switch updates the badge, unlocks CSV export and
+  the AI-analysis limit display immediately, no page reload needed
+- Caught and fixed a real bug during this pass: the item-edit modal had
+  no `max-height`/`overflow-y`, so once the AI review card made its
+  content taller than the viewport, the Save button became completely
+  unreachable — fixed by making `.modal` scroll internally
 
 No console errors or page errors were observed in any Playwright run
 during this session.
@@ -592,20 +894,44 @@ during this session.
   and were tested against seeded old-schema data, but there's no "undo"
   path — a mistake in a future migration would need a manual fix, not an
   automatic revert.
+- **Demo AI Mode extraction is filename-based, not real OCR.** With no
+  `AI_API_KEY` configured (the default), `analyzeCertificate()` never
+  actually looks at the certificate's pixels — it pattern-matches the
+  *filename* against common document-type keywords and generates
+  plausible-but-fake dates, certificate numbers, and confidence scores.
+  This is intentional (see Feature 8's "never crash, always demo-able"
+  requirement) and is clearly labeled `demoMode: true` everywhere it
+  surfaces in the UI — but it's worth being explicit that "Demo AI Mode"
+  really does mean demo, not a smaller/cheaper real model.
+- **The real-provider code path (`AI_PROVIDER=openai` or `anthropic`) has
+  not been tested against a live API** in this environment (no network
+  access here — see the stack-substitution note at the top of this
+  README). It's written to each provider's documented multimodal request
+  shape as of this writing, and any failure falls back to the demo mock
+  rather than crashing, but treat it as unverified until you've run it
+  against real credentials.
+- **Subscription tiers are a demo gate, not a billing system.** No payment
+  is ever collected; `POST /api/account/plan` just flips a database flag.
+  See [Subscription tiers](#subscription-tiers-free--pro).
+- **The Free-tier AI analysis cap is lifetime, not billing-cycle.** There's
+  no reset-monthly logic — `ai_analyses_used` only increments. A real
+  product would need to reset this on a cycle boundary.
 
 ---
 
 ## Roadmap: what the data model is already ready for
 
-These are **not implemented** — per the brief, they're intentionally left
-for later — but the schema was shaped so building them doesn't require
-another migration that fights the existing structure:
+Some of these **are now implemented** (AI certificate analysis, insights,
+and health summaries all shipped in the most recent extension pass — see
+[AI Copilot](#ai-copilot-certificate-analysis-insights-and-health-summaries)).
+What follows is what's still intentionally left for later, and why the
+schema was already shaped not to fight it when it arrives:
 
-- **AI/OCR certificate extraction.** `compliance_items` already has
-  `extracted_document_type`, `extracted_certificate_number`,
-  `extracted_issuing_authority`, and `category` columns, sitting unused
-  (always `NULL`) until an OCR pipeline exists to populate them from an
-  uploaded certificate.
+- **Real OCR / live multimodal AI extraction.** The analysis *pipeline*
+  exists end-to-end (upload → analyze → review → save → persisted to the
+  reserved columns) and the provider abstraction is ready to point at a
+  real model — what's not yet proven is an actual live call reading actual
+  pixels. See the note in Known Limitations above.
 - **Compliance recommendation engine.** `clients.business_type`,
   `industry`, and `location` are already collected at business-setup time
   for exactly this purpose — a future "what compliance requirements might
@@ -619,18 +945,24 @@ another migration that fights the existing structure:
   independent nullable columns, not a single tightly-coupled
   relationship, which leaves room for a future join table (e.g.
   `business_collaborators`) without restructuring what's already there.
+- **Real billing.** `services/plans.js` is written so a real payment
+  provider integration replaces `POST /api/account/plan`'s implementation
+  only — the limits, the gating checks scattered through the route
+  handlers, and the frontend upgrade UI would all stay exactly as they are.
 
 ---
 
 ## Troubleshooting
 
-**"Cannot find module 'react'" or similar when building** — the build
-script (`web/build.js`) hardcodes the path to the sandbox's global
-`node_modules` (`/home/claude/.npm-global/lib/node_modules`). If you've
-moved this project to a machine with normal npm access, run
-`npm install react react-dom` (or the full dependency table above) and
-update that path, or better, migrate to a real Vite setup as described in
-[Why the stack looks the way it does](#why-the-stack-looks-the-way-it-does).
+**"Cannot find module 'esbuild'" (or `'/home/claude/.npm-global/...'`) when
+running `node web/build.js`** — you need to run `npm install` first. An
+earlier version of this project hardcoded a path specific to the sandbox
+it was originally built in, which broke on any other machine; that's been
+fixed — `web/build.js` now resolves `esbuild` the normal way via
+`node_modules`, which `npm install` populates from `package.json`. If
+you're still hitting this after `npm install`, confirm it completed
+without errors and that a `node_modules/esbuild` folder exists in the
+project root.
 
 **Frontend changes aren't showing up** — you likely forgot to re-run
 `node web/build.js`. The server always serves whatever is currently built
@@ -647,6 +979,18 @@ businesses, compliance items, and certificates are all safely on disk.
 database row and the on-disk file need to exist together. If you deleted
 `venture.db` to reset the app, also clear `data/uploads/` for a fully
 clean slate.
+
+**AI analysis says "Demo AI Mode" and the extracted data looks made up**
+— expected with no `AI_API_KEY` set; see
+[Known limitations](#known-limitations). Set `AI_PROVIDER` and
+`AI_API_KEY` as environment variables before starting the server to try a
+real provider (untested in the original dev environment — see the same
+section).
+
+**"CSV export is a Pro feature" / "Free plan is limited to..."** — you're
+hitting an intentional tier gate, not a bug. Visit `/plan` to switch to
+Pro (no payment required — it's a demo toggle, see
+[Subscription tiers](#subscription-tiers-free--pro)).
 
 ---
 

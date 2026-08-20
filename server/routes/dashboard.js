@@ -1,5 +1,6 @@
 const db = require('../db');
 const { sendJSON, computeStatus, daysUntil } = require('../util');
+const ai = require('../services/ai');
 
 // Everything here is scoped by joining through clients.accountant_id — an
 // accountant only ever sees rows for clients they own.
@@ -23,12 +24,15 @@ function summary(req, res, ctx) {
   let expiringSoon = 0;
   let expired = 0;
   const urgent = [];
+  const aiItems = []; // shape generatePortfolioSummary expects
 
   for (const item of items) {
     const status = computeStatus(item.expiry_date);
+    const days = daysUntil(item.expiry_date);
     if (status === 'active') active++;
     if (status === 'expiring_soon') expiringSoon++;
     if (status === 'expired') expired++;
+    aiItems.push({ status, daysUntilExpiry: days, name: item.name, clientId: item.client_id });
     if (status !== 'active') {
       urgent.push({
         id: item.id,
@@ -37,12 +41,16 @@ function summary(req, res, ctx) {
         name: item.name,
         expiryDate: item.expiry_date,
         status,
-        daysUntilExpiry: daysUntil(item.expiry_date),
+        daysUntilExpiry: days,
       });
     }
   }
 
   urgent.sort((a, b) => a.daysUntilExpiry - b.daysUntilExpiry);
+
+  // Feature 6 — Portfolio Health. Rule-based, computed from the same data
+  // above; centralized in services/ai.js so this text is never duplicated.
+  const portfolioHealth = ai.generatePortfolioSummary({ items: aiItems, businessCount: totalClients });
 
   sendJSON(res, 200, {
     totalClients,
@@ -51,6 +59,7 @@ function summary(req, res, ctx) {
     expiringSoon,
     expired,
     urgentItems: urgent,
+    portfolioHealth,
   });
 }
 

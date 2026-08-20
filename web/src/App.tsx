@@ -11,6 +11,7 @@ import { Clients } from './pages/Clients';
 import { ClientDetail } from './pages/ClientDetail';
 import { Portal } from './pages/Portal';
 import { BusinessSetup } from './pages/BusinessSetup';
+import { Plan } from './pages/Plan';
 
 function RequireRole({ role, children }: { role: 'accountant' | 'owner'; children: React.ReactNode }) {
   const { me, loading } = useAuth();
@@ -23,6 +24,17 @@ function RequireRole({ role, children }: { role: 'accountant' | 'owner'; childre
   }
   if (me.role !== role) {
     navigate(me.role === 'accountant' ? '/dashboard' : '/portal');
+    return null;
+  }
+  return <>{children}</>;
+}
+
+function RequireAuth({ children }: { children: React.ReactNode }) {
+  const { me, loading } = useAuth();
+  const { navigate } = useRouter();
+  if (loading) return <div className="container">Loading…</div>;
+  if (!me) {
+    navigate('/login');
     return null;
   }
   return <>{children}</>;
@@ -70,6 +82,13 @@ function Routes() {
       <RequireRole role="owner">
         <Portal />
       </RequireRole>
+    );
+  }
+  if (path === '/plan') {
+    return (
+      <RequireAuth>
+        <Plan />
+      </RequireAuth>
     );
   }
 

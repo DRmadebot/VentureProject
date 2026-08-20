@@ -403,6 +403,143 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   .stat-row-4 { grid-template-columns: 1fr 1fr !important; }
 }
 
+/* ---------- AI insight card ---------- */
+
+.ai-insight {
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  margin-top: 16px;
+}
+.ai-insight-ok { background: var(--active-tint); border-color: transparent; }
+.ai-insight-warn { background: var(--soon-tint); border-color: transparent; }
+.ai-insight-risk { background: var(--expired-tint); border-color: transparent; }
+
+.ai-insight-label {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+  color: var(--brand-dark);
+  margin-bottom: 4px;
+}
+.ai-insight-headline { font-size: 13.5px; font-weight: 600; color: var(--ink); margin-bottom: 2px; }
+.ai-insight-body { font-size: 13px; color: var(--ink-soft); }
+
+/* ---------- AI extraction review card ---------- */
+
+.ai-review-card {
+  border: 1px solid var(--brand);
+  background: var(--brand-tint);
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+}
+
+.ai-review-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 700;
+  color: var(--brand-dark);
+  margin-bottom: 10px;
+}
+
+.demo-badge {
+  background: var(--surface);
+  border: 1px solid var(--brand);
+  color: var(--brand-dark);
+  border-radius: 20px;
+  padding: 2px 9px;
+  font-size: 10.5px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 600;
+}
+
+.ai-review-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  margin: 0;
+}
+.ai-review-grid dt { font-size: 12px; color: var(--muted); font-weight: 600; }
+.ai-review-grid dd { font-size: 13.5px; color: var(--ink); margin: 0; }
+
+.ai-review-summary {
+  font-size: 13px;
+  color: var(--ink-soft);
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(31, 111, 92, 0.2);
+}
+
+/* ---------- health summary card ---------- */
+
+.health-card { margin-bottom: 24px; }
+.health-score { display: flex; align-items: baseline; gap: 2px; }
+.health-score-value { font-family: var(--font-display); font-size: 26px; font-weight: 700; color: var(--brand); }
+.health-score-max { font-size: 13px; color: var(--muted); }
+
+/* ---------- analyze certificate button + status ---------- */
+
+.analyze-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--hairline);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  display: inline-block;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- plan / billing ---------- */
+
+.plan-badge {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-radius: 20px;
+  padding: 3px 10px;
+}
+.plan-badge.free { background: var(--paper); border: 1px solid var(--hairline); color: var(--muted); }
+.plan-badge.pro { background: var(--brand); color: #fff; }
+
+.plan-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.plan-card {
+  border: 1.5px solid var(--hairline);
+  border-radius: 12px;
+  padding: 20px;
+  background: var(--surface);
+}
+.plan-card.current { border-color: var(--brand); background: var(--brand-tint); }
+.plan-card h3 { font-size: 16px; margin-bottom: 4px; }
+.plan-card .plan-price { font-family: var(--font-display); font-size: 24px; font-weight: 700; margin-bottom: 12px; }
+.plan-card ul { margin: 0 0 16px; padding-left: 18px; font-size: 13.5px; color: var(--ink-soft); }
+.plan-card li { margin-bottom: 4px; }
+
+@media (max-width: 560px) {
+  .plan-grid { grid-template-columns: 1fr; }
+}
+
 /* ---------- empty states ---------- */
 
 .empty-state {
@@ -453,6 +590,8 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; }
   padding: 28px;
   width: 100%;
   max-width: 460px;
+  max-height: 90vh;
+  overflow-y: auto;
   box-shadow: 0 20px 60px rgba(20, 36, 32, 0.25);
 }
 

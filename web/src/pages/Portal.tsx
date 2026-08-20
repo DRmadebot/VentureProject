@@ -1,13 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from '../router';
-import { api, ApiError, ClientRecord, ComplianceItem, ComplianceItemInput, certificateUrl } from '../api';
+import {
+  api,
+  ApiError,
+  ClientRecord,
+  ComplianceItem,
+  ComplianceItemInput,
+  certificateUrl,
+  AiExtraction,
+  exportCsvUrl,
+  HealthSummary,
+  AccountSummary,
+} from '../api';
 import { StatusBadge } from '../components/Shared';
 import { CertificateField, CertificateFieldValue, ExistingCertificate } from '../components/CertificateField';
+import { AiExtractionReview, AiInsightCard, HealthSummaryCard } from '../components/AiComponents';
 
 export function Portal() {
   const { navigate } = useRouter();
   const [business, setBusiness] = useState<ClientRecord | null>(null);
   const [items, setItems] = useState<ComplianceItem[] | null>(null);
+  const [health, setHealth] = useState<HealthSummary | null>(null);
+  const [account, setAccount] = useState<AccountSummary | null>(null);
   const [notSetUp, setNotSetUp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showItemForm, setShowItemForm] = useState(false);
@@ -29,6 +43,8 @@ export function Portal() {
           setError(e.message);
         }
       });
+    api.myBusinessHealth().then(setHealth).catch(() => {});
+    api.getAccount().then(setAccount).catch(() => {});
   }
 
   useEffect(load, []);
@@ -84,13 +100,28 @@ export function Portal() {
         </div>
       </div>
 
+      {health && <HealthSummaryCard title="Compliance Health" health={health} />}
+
       {error && <div className="form-error">{error}</div>}
 
       <div className="section-head">
         <h2 style={{ fontSize: 20 }}>Compliance</h2>
-        <button className="btn btn-primary" onClick={() => setShowItemForm(true)}>
-          Add compliance item
-        </button>
+        <div style={{ display: 'flex', gap: 10 }}>
+          {account && (
+            account.limits.csvExport ? (
+              <a href={exportCsvUrl.owner} className="btn btn-secondary">
+                Export CSV
+              </a>
+            ) : (
+              <button className="btn btn-secondary" onClick={() => navigate('/plan')} title="Upgrade to Pro to export">
+                Export CSV 🔒
+              </button>
+            )
+          )}
+          <button className="btn btn-primary" onClick={() => setShowItemForm(true)}>
+            Add compliance item
+          </button>
+        </div>
       </div>
 
       <div className="card">
@@ -199,7 +230,12 @@ function ItemModal({
   const [issueDate, setIssueDate] = useState(item?.issueDate || '');
   const [expiryDate, setExpiryDate] = useState(item?.expiryDate || '');
   const [notes, setNotes] = useState(item?.notes || '');
+  const [category, setCategory] = useState(item?.category || '');
   const [certValue, setCertValue] = useState<CertificateFieldValue>({ kind: 'unchanged' });
+  const [aiExtraction, setAiExtraction] = useState<AiExtraction | null>(null);
+  const [extractedDocumentType, setExtractedDocumentType] = useState(item?.extractedDocumentType || '');
+  const [extractedCertificateNumber, setExtractedCertificateNumber] = useState(item?.extractedCertificateNumber || '');
+  const [extractedIssuingAuthority, setExtractedIssuingAuthority] = useState(item?.extractedIssuingAuthority || '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -213,12 +249,32 @@ function ItemModal({
         }
       : null;
 
+  function handleAnalyzed(extraction: AiExtraction) {
+    setAiExtraction(extraction);
+    if (!name && extraction.documentType) setName(extraction.documentType);
+    if (!issueDate && extraction.issueDate) setIssueDate(extraction.issueDate);
+    if (!expiryDate && extraction.expiryDate) setExpiryDate(extraction.expiryDate);
+    if (!category && extraction.complianceCategory) setCategory(extraction.complianceCategory);
+    if (!extractedDocumentType && extraction.documentType) setExtractedDocumentType(extraction.documentType);
+    if (!extractedCertificateNumber && extraction.certificateNumber) setExtractedCertificateNumber(extraction.certificateNumber);
+    if (!extractedIssuingAuthority && extraction.issuingAuthority) setExtractedIssuingAuthority(extraction.issuingAuthority);
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
-      const input: ComplianceItemInput = { name, issueDate, expiryDate, notes };
+      const input: ComplianceItemInput = {
+        name,
+        issueDate,
+        expiryDate,
+        notes,
+        category: category || null,
+        extractedDocumentType: extractedDocumentType || null,
+        extractedCertificateNumber: extractedCertificateNumber || null,
+        extractedIssuingAuthority: extractedIssuingAuthority || null,
+      };
       if (certValue.kind === 'new') input.certificate = certValue.payload;
       else if (certValue.kind === 'removed') input.certificate = null;
 
@@ -241,7 +297,10 @@ function ItemModal({
         <h3 style={{ marginBottom: 18 }}>{item ? 'Edit compliance item' : 'Add compliance item'}</h3>
         {error && <div className="form-error">{error}</div>}
         <form onSubmit={handleSubmit}>
-          <div className="field">
+          <CertificateField existing={existingCert} value={certValue} onChange={setCertValue} onAnalyzed={handleAnalyzed} />
+          {aiExtraction && <AiExtractionReview extraction={aiExtraction} />}
+          {item && !aiExtraction && <AiInsightCard insight={item.aiInsight} />}
+          <div className="field" style={{ marginTop: 18 }}>
             <label htmlFor="name">Name</label>
             <input id="name" required placeholder="e.g. GST Registration" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
@@ -254,10 +313,13 @@ function ItemModal({
             <input id="expiryDate" type="date" required value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />
           </div>
           <div className="field">
+            <label htmlFor="category">Category</label>
+            <input id="category" placeholder="e.g. Tax, Safety, Environmental" value={category} onChange={(e) => setCategory(e.target.value)} />
+          </div>
+          <div className="field">
             <label htmlFor="notes">Notes</label>
             <textarea id="notes" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
           </div>
-          <CertificateField existing={existingCert} value={certValue} onChange={setCertValue} />
           <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
             <button type="button" className="btn btn-secondary" onClick={onClose} style={{ flex: 1 }}>
               Cancel

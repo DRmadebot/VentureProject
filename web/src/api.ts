@@ -48,6 +48,11 @@ export interface ComplianceItem {
   certificateOriginalName: string | null;
   certificateMimeType: string | null;
   certificateSize: number | null;
+  extractedDocumentType: string | null;
+  extractedCertificateNumber: string | null;
+  extractedIssuingAuthority: string | null;
+  category: string | null;
+  aiInsight: { headline: string; body: string; level: 'ok' | 'warn' | 'risk' };
 }
 
 export interface ComplianceItemInput {
@@ -56,6 +61,46 @@ export interface ComplianceItemInput {
   expiryDate: string;
   notes?: string | null;
   certificate?: CertificatePayload | null; // omit key = leave as-is
+  extractedDocumentType?: string | null;
+  extractedCertificateNumber?: string | null;
+  extractedIssuingAuthority?: string | null;
+  category?: string | null;
+}
+
+export interface AiExtraction {
+  documentType: string | null;
+  certificateNumber: string | null;
+  businessName: string | null;
+  issuingAuthority: string | null;
+  issueDate: string | null;
+  expiryDate: string | null;
+  complianceCategory: string | null;
+  confidence: number;
+  summary: string;
+  demoMode: boolean;
+  provider: string;
+  account: AccountSummary;
+}
+
+export interface AccountSummary {
+  tier: 'free' | 'pro';
+  label: string;
+  limits: { maxClients: number | null; maxAiAnalyses: number | null; csvExport: boolean };
+  aiAnalysesUsed: number;
+  aiAnalysesRemaining: number | null;
+}
+
+export interface HealthSummary {
+  score: number;
+  totalItems: number;
+  active: number;
+  expiringSoon: number;
+  expired: number;
+  businessCount?: number;
+  businessesNeedingAttention?: number;
+  highestPriority: string | null;
+  summary: string;
+  demoMode: boolean;
 }
 
 export interface DashboardSummary {
@@ -73,6 +118,7 @@ export interface DashboardSummary {
     status: ItemStatus;
     daysUntilExpiry: number;
   }>;
+  portfolioHealth: HealthSummary;
 }
 
 export interface PortalOverview {
@@ -172,6 +218,25 @@ export const api = {
 
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ ok: true }>('POST', '/api/portal/change-password', { currentPassword, newPassword }),
+
+  // --- AI (analysis is transient — nothing is saved until the item is saved) ---
+  analyzeCertificate: (payload: CertificatePayload, businessNameHint?: string) =>
+    request<AiExtraction>('POST', '/api/ai/analyze-certificate', { ...payload, businessNameHint }),
+
+  // --- Account / subscription tier ---
+  getAccount: () => request<AccountSummary>('GET', '/api/account'),
+  setPlan: (tier: 'free' | 'pro') => request<AccountSummary>('POST', '/api/account/plan', { tier }),
+
+  // --- Health summaries (Feature 6) ---
+  myBusinessHealth: () => request<HealthSummary>('GET', '/api/business/health'),
+  // dashboardSummary() above already includes portfolioHealth for the accountant.
+
+  // --- CSV export ---
+};
+
+export const exportCsvUrl = {
+  accountant: '/api/dashboard/export.csv',
+  owner: '/api/business/export.csv',
 };
 
 export { ApiError };

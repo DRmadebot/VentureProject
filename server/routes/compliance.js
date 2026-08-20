@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const db = require('../db');
 const { sendJSON, readBody, computeStatus, daysUntil, daysLabel } = require('../util');
 const { saveCertificate, certificatePath, deleteCertificateFile, CertificateError } = require('../uploads');
+const ai = require('../services/ai');
 
 // Certificates arrive as base64 JSON (no multipart parser available in this
 // environment), so item create/update need a larger body cap than the 1MB
@@ -10,6 +11,7 @@ const ITEM_BODY_MAX_BYTES = 8_000_000;
 
 function serialize(item) {
   const days = daysUntil(item.expiry_date);
+  const status = computeStatus(item.expiry_date);
   return {
     id: item.id,
     clientId: item.client_id,
@@ -17,13 +19,21 @@ function serialize(item) {
     issueDate: item.issue_date,
     expiryDate: item.expiry_date,
     notes: item.notes,
-    status: computeStatus(item.expiry_date),
+    status,
     daysUntilExpiry: days,
     daysLabel: daysLabel(days),
     hasCertificate: !!item.certificate_filename,
     certificateOriginalName: item.certificate_original_name,
     certificateMimeType: item.certificate_mime_type,
     certificateSize: item.certificate_size,
+    // Feature 3/9 — populated only if an AI analysis was reviewed and
+    // confirmed at save time; NULL for every item created the manual way.
+    extractedDocumentType: item.extracted_document_type,
+    extractedCertificateNumber: item.extracted_certificate_number,
+    extractedIssuingAuthority: item.extracted_issuing_authority,
+    category: item.category,
+    // Feature 5 — centralized, rule-based, computed fresh every read.
+    aiInsight: ai.generateComplianceInsight({ status, daysUntilExpiry: days, name: item.name }),
   };
 }
 
@@ -66,7 +76,7 @@ async function create(req, res, ctx, explicitId) {
   } catch (err) {
     return sendJSON(res, 413, { error: err.message === 'Body too large' ? 'Upload is too large.' : 'Invalid request body.' });
   }
-  const { name, issueDate, expiryDate, notes, certificate } = body;
+  const { name, issueDate, expiryDate, notes, certificate, extractedDocumentType, extractedCertificateNumber, extractedIssuingAuthority, category } = body;
   if (!name || !expiryDate) return sendJSON(res, 400, { error: 'name and expiryDate are required' });
 
   let cert = null;
@@ -83,8 +93,9 @@ async function create(req, res, ctx, explicitId) {
     .prepare(
       `INSERT INTO compliance_items
         (client_id, name, issue_date, expiry_date, notes,
-         certificate_filename, certificate_original_name, certificate_mime_type, certificate_size)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         certificate_filename, certificate_original_name, certificate_mime_type, certificate_size,
+         extracted_document_type, extracted_certificate_number, extracted_issuing_authority, category)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       business.id,
@@ -95,7 +106,14 @@ async function create(req, res, ctx, explicitId) {
       cert ? cert.filename : null,
       cert ? cert.originalName : null,
       cert ? cert.mimeType : null,
-      cert ? cert.size : null
+      cert ? cert.size : null,
+      // Feature 3/4/9 — only ever written here because the user reviewed
+      // and confirmed them by hitting Save; analysis alone never writes
+      // to the database (see POST /api/ai/analyze-certificate).
+      extractedDocumentType || null,
+      extractedCertificateNumber || null,
+      extractedIssuingAuthority || null,
+      category || null
     );
 
   const row = db.prepare('SELECT * FROM compliance_items WHERE id = ?').get(Number(result.lastInsertRowid));
@@ -120,6 +138,10 @@ async function update(req, res, ctx, explicitId, itemId) {
   const issueDate = body.issueDate ?? existing.issue_date;
   const expiryDate = body.expiryDate ?? existing.expiry_date;
   const notes = body.notes ?? existing.notes;
+  const extractedDocumentType = body.extractedDocumentType ?? existing.extracted_document_type;
+  const extractedCertificateNumber = body.extractedCertificateNumber ?? existing.extracted_certificate_number;
+  const extractedIssuingAuthority = body.extractedIssuingAuthority ?? existing.extracted_issuing_authority;
+  const category = body.category ?? existing.category;
 
   // certificate: undefined = leave as-is, null = remove, object = replace.
   let certFilename = existing.certificate_filename;
@@ -150,9 +172,14 @@ async function update(req, res, ctx, explicitId, itemId) {
 
   db.prepare(
     `UPDATE compliance_items SET name = ?, issue_date = ?, expiry_date = ?, notes = ?,
-       certificate_filename = ?, certificate_original_name = ?, certificate_mime_type = ?, certificate_size = ?
+       certificate_filename = ?, certificate_original_name = ?, certificate_mime_type = ?, certificate_size = ?,
+       extracted_document_type = ?, extracted_certificate_number = ?, extracted_issuing_authority = ?, category = ?
      WHERE id = ?`
-  ).run(name, issueDate, expiryDate, notes, certFilename, certOriginalName, certMimeType, certSize, itemId);
+  ).run(
+    name, issueDate, expiryDate, notes, certFilename, certOriginalName, certMimeType, certSize,
+    extractedDocumentType, extractedCertificateNumber, extractedIssuingAuthority, category,
+    itemId
+  );
 
   const row = db.prepare('SELECT * FROM compliance_items WHERE id = ?').get(itemId);
   sendJSON(res, 200, serialize(row));
@@ -202,4 +229,16 @@ function getCertificate(req, res, ctx, explicitId, itemId, query) {
   fs.createReadStream(filePath).pipe(res);
 }
 
-module.exports = { list, create, update, remove, getCertificate, serialize, resolveBusiness };
+// Feature 6 — Compliance Health for the owner's single business. Same
+// generatePortfolioSummary() function the accountant dashboard uses, just
+// without a businessCount — that's what switches it to the single-business
+// summary shape (see services/ai.js).
+function myHealth(req, res, ctx) {
+  const business = resolveBusiness(ctx, undefined);
+  if (!business) return notFound(res);
+  const rows = db.prepare('SELECT * FROM compliance_items WHERE client_id = ?').all(business.id);
+  const items = rows.map((r) => ({ status: computeStatus(r.expiry_date), daysUntilExpiry: daysUntil(r.expiry_date), name: r.name }));
+  sendJSON(res, 200, ai.generatePortfolioSummary({ items }));
+}
+
+module.exports = { list, create, update, remove, getCertificate, serialize, resolveBusiness, myHealth };

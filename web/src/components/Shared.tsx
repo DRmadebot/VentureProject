@@ -43,6 +43,7 @@ export function TopBar() {
               </>
             )}
             {me.role === 'owner' && <Link to="/portal">Dashboard</Link>}
+            <Link to="/plan">Plan</Link>
             <span>{me.role === 'accountant' ? me.firmName : me.businessName}</span>
             <button className="btn-ghost btn" onClick={handleLogout}>
               Log out

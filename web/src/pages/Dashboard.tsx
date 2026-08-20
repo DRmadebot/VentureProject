@@ -1,16 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useRouter } from '../router';
-import { api, DashboardSummary } from '../api';
+import { api, DashboardSummary, AccountSummary, exportCsvUrl } from '../api';
 import { StatusBadge } from '../components/Shared';
+import { HealthSummaryCard } from '../components/AiComponents';
 
 export function Dashboard() {
   const { navigate } = useRouter();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [account, setAccount] = useState<AccountSummary | null>(null);
   const [filterClient, setFilterClient] = useState<string>('all');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api.dashboardSummary().then(setSummary).catch((e) => setError(e.message));
+    api.getAccount().then(setAccount).catch(() => {});
   }, []);
 
   if (error) return <div className="container"><div className="form-error">{error}</div></div>;
@@ -25,9 +28,22 @@ export function Dashboard() {
       <div className="eyebrow">Your whole book, one screen</div>
       <div className="section-head">
         <h2 style={{ fontSize: 26 }}>Dashboard</h2>
-        <Link to="/clients" className="btn btn-secondary">
-          Manage clients
-        </Link>
+        <div style={{ display: 'flex', gap: 10 }}>
+          {account && (
+            account.limits.csvExport ? (
+              <a href={exportCsvUrl.accountant} className="btn btn-secondary">
+                Export CSV
+              </a>
+            ) : (
+              <button className="btn btn-secondary" onClick={() => navigate('/plan')} title="Upgrade to Pro to export">
+                Export CSV 🔒
+              </button>
+            )
+          )}
+          <Link to="/clients" className="btn btn-secondary">
+            Manage clients
+          </Link>
+        </div>
       </div>
 
       <div className="stat-row stat-row-4">
@@ -48,6 +64,8 @@ export function Dashboard() {
           <div className="stat-value">{summary.expired}</div>
         </div>
       </div>
+
+      <HealthSummaryCard title="Portfolio Health" health={summary.portfolioHealth} />
 
       <div className="card card-pad">
         <div className="section-head">

@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
-import { ACCEPTED_CERTIFICATE_TYPES, MAX_CERTIFICATE_BYTES, CertificatePayload, fileToCertificatePayload } from '../api';
+import { ACCEPTED_CERTIFICATE_TYPES, MAX_CERTIFICATE_BYTES, CertificatePayload, fileToCertificatePayload, api, ApiError, AiExtraction } from '../api';
 
 const ACCEPT_ATTR = '.jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf';
 
@@ -19,13 +19,18 @@ export function CertificateField({
   existing,
   value,
   onChange,
+  onAnalyzed,
 }: {
   existing: ExistingCertificate | null;
   value: CertificateFieldValue;
   onChange: (value: CertificateFieldValue) => void;
+  /** Feature 2/3 — called with the AI extraction result once analysis completes. Omit to hide the Analyze button entirely. */
+  onAnalyzed?: (extraction: AiExtraction) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
   // Revoke object URLs we created so we don't leak memory across selections.
   useEffect(() => {
@@ -36,6 +41,7 @@ export function CertificateField({
 
   async function handleFile(file: File) {
     setError(null);
+    setAnalyzeError(null);
     if (!ACCEPTED_CERTIFICATE_TYPES.includes(file.type)) {
       setError('Unsupported file type. Use JPG, PNG, WEBP, or PDF.');
       return;
@@ -47,6 +53,20 @@ export function CertificateField({
     const payload = await fileToCertificatePayload(file);
     const previewUrl = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
     onChange({ kind: 'new', payload, previewUrl, fileName: file.name, mimeType: file.type });
+  }
+
+  async function handleAnalyze() {
+    if (value.kind !== 'new' || !onAnalyzed) return;
+    setAnalyzing(true);
+    setAnalyzeError(null);
+    try {
+      const extraction = await api.analyzeCertificate(value.payload);
+      onAnalyzed(extraction);
+    } catch (err) {
+      setAnalyzeError(err instanceof ApiError ? err.message : 'Could not analyze this certificate.');
+    } finally {
+      setAnalyzing(false);
+    }
   }
 
   const showingExisting = value.kind === 'unchanged' && !!existing;
@@ -90,23 +110,39 @@ export function CertificateField({
       )}
 
       {showingNew && value.kind === 'new' && (
-        <div className="cert-preview-row">
-          {value.previewUrl ? (
-            <img src={value.previewUrl} alt="Selected certificate preview" className="cert-thumb" />
-          ) : (
-            <div className="cert-thumb cert-thumb-pdf">PDF</div>
-          )}
-          <div className="cert-meta">
-            <div className="cert-name">{value.fileName}</div>
-            <div className="cert-links">
-              <button type="button" className="btn-ghost btn" onClick={() => inputRef.current?.click()}>
-                Replace
-              </button>
-              <button type="button" className="btn-ghost btn" onClick={() => onChange({ kind: existing ? 'removed' : 'unchanged' })}>
-                Remove
-              </button>
+        <div className="cert-preview-row" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+          <div style={{ display: 'flex', gap: 14 }}>
+            {value.previewUrl ? (
+              <img src={value.previewUrl} alt="Selected certificate preview" className="cert-thumb" />
+            ) : (
+              <div className="cert-thumb cert-thumb-pdf">PDF</div>
+            )}
+            <div className="cert-meta">
+              <div className="cert-name">{value.fileName}</div>
+              <div className="cert-links">
+                <button type="button" className="btn-ghost btn" onClick={() => inputRef.current?.click()}>
+                  Replace
+                </button>
+                <button type="button" className="btn-ghost btn" onClick={() => onChange({ kind: existing ? 'removed' : 'unchanged' })}>
+                  Remove
+                </button>
+              </div>
             </div>
           </div>
+          {onAnalyzed && (
+            <div className="analyze-row">
+              <button type="button" className="btn btn-secondary" onClick={handleAnalyze} disabled={analyzing}>
+                {analyzing ? (
+                  <>
+                    <span className="spinner" /> Analyzing certificate...
+                  </>
+                ) : (
+                  'Analyze Certificate'
+                )}
+              </button>
+            </div>
+          )}
+          {analyzeError && <div className="form-error" style={{ marginTop: 8 }}>{analyzeError}</div>}
         </div>
       )}
 

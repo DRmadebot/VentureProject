@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from '../router';
-import { api, ApiError, ClientRecord, ComplianceItem, ComplianceItemInput, certificateUrl } from '../api';
+import { api, ApiError, ClientRecord, ComplianceItem, ComplianceItemInput, certificateUrl, AiExtraction } from '../api';
 import { StatusBadge, LoginStatusBadge } from '../components/Shared';
 import { CertificateField, CertificateFieldValue, ExistingCertificate } from '../components/CertificateField';
+import { AiExtractionReview, AiInsightCard } from '../components/AiComponents';
 
 export function ClientDetail({ clientId }: { clientId: number }) {
   const [client, setClient] = useState<ClientRecord | null>(null);
@@ -195,7 +196,12 @@ function ItemModal({
   const [issueDate, setIssueDate] = useState(item?.issueDate || '');
   const [expiryDate, setExpiryDate] = useState(item?.expiryDate || '');
   const [notes, setNotes] = useState(item?.notes || '');
+  const [category, setCategory] = useState(item?.category || '');
   const [certValue, setCertValue] = useState<CertificateFieldValue>({ kind: 'unchanged' });
+  const [aiExtraction, setAiExtraction] = useState<AiExtraction | null>(null);
+  const [extractedDocumentType, setExtractedDocumentType] = useState(item?.extractedDocumentType || '');
+  const [extractedCertificateNumber, setExtractedCertificateNumber] = useState(item?.extractedCertificateNumber || '');
+  const [extractedIssuingAuthority, setExtractedIssuingAuthority] = useState(item?.extractedIssuingAuthority || '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -209,12 +215,36 @@ function ItemModal({
         }
       : null;
 
+  // Feature 3/4 — the AI's output is only ever a suggestion: it fills in
+  // fields the user hasn't already typed something into, and never
+  // silently overwrites anything. The user reviews and can edit everything
+  // below before Save is what actually persists it.
+  function handleAnalyzed(extraction: AiExtraction) {
+    setAiExtraction(extraction);
+    if (!name && extraction.documentType) setName(extraction.documentType);
+    if (!issueDate && extraction.issueDate) setIssueDate(extraction.issueDate);
+    if (!expiryDate && extraction.expiryDate) setExpiryDate(extraction.expiryDate);
+    if (!category && extraction.complianceCategory) setCategory(extraction.complianceCategory);
+    if (!extractedDocumentType && extraction.documentType) setExtractedDocumentType(extraction.documentType);
+    if (!extractedCertificateNumber && extraction.certificateNumber) setExtractedCertificateNumber(extraction.certificateNumber);
+    if (!extractedIssuingAuthority && extraction.issuingAuthority) setExtractedIssuingAuthority(extraction.issuingAuthority);
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
-      const input: ComplianceItemInput = { name, issueDate, expiryDate, notes };
+      const input: ComplianceItemInput = {
+        name,
+        issueDate,
+        expiryDate,
+        notes,
+        category: category || null,
+        extractedDocumentType: extractedDocumentType || null,
+        extractedCertificateNumber: extractedCertificateNumber || null,
+        extractedIssuingAuthority: extractedIssuingAuthority || null,
+      };
       if (certValue.kind === 'new') input.certificate = certValue.payload;
       else if (certValue.kind === 'removed') input.certificate = null;
 
@@ -237,7 +267,10 @@ function ItemModal({
         <h3 style={{ marginBottom: 18 }}>{item ? 'Edit compliance item' : 'Add compliance item'}</h3>
         {error && <div className="form-error">{error}</div>}
         <form onSubmit={handleSubmit}>
-          <div className="field">
+          <CertificateField existing={existingCert} value={certValue} onChange={setCertValue} onAnalyzed={handleAnalyzed} />
+          {aiExtraction && <AiExtractionReview extraction={aiExtraction} />}
+          {item && !aiExtraction && <AiInsightCard insight={item.aiInsight} />}
+          <div className="field" style={{ marginTop: 18 }}>
             <label htmlFor="name">Name</label>
             <input id="name" required placeholder="e.g. GST Registration" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
@@ -250,10 +283,13 @@ function ItemModal({
             <input id="expiryDate" type="date" required value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} />
           </div>
           <div className="field">
+            <label htmlFor="category">Category</label>
+            <input id="category" placeholder="e.g. Tax, Safety, Environmental" value={category} onChange={(e) => setCategory(e.target.value)} />
+          </div>
+          <div className="field">
             <label htmlFor="notes">Notes</label>
             <textarea id="notes" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
           </div>
-          <CertificateField existing={existingCert} value={certValue} onChange={setCertValue} />
           <div style={{ display: 'flex', gap: 10, marginTop: 8 }}>
             <button type="button" className="btn btn-secondary" onClick={onClose} style={{ flex: 1 }}>
               Cancel
