@@ -72,6 +72,37 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_clients_accountant ON clients(accountant_id);
   CREATE INDEX IF NOT EXISTS idx_items_client ON compliance_items(client_id);
+
+  -- Feature: in-app reminders. Generated lazily (on read), not by a cron —
+  -- see server/routes/notifications.js. The UNIQUE constraint is what
+  -- actually prevents duplicates; app code never has to track "did I
+  -- already send this" separately. email_sent_at is unused today and
+  -- exists so a future worker can pick up unsent rows without a migration.
+  CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    client_id INTEGER NOT NULL REFERENCES clients(id),
+    compliance_item_id INTEGER NOT NULL REFERENCES compliance_items(id),
+    type TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    read_at TEXT,
+    email_sent_at TEXT,
+    UNIQUE(user_id, compliance_item_id, type)
+  );
+  CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
+
+  -- Feature: lightweight activity log. Descriptions are deliberately
+  -- generic (item names, not certificate contents or file paths) — see
+  -- server/services/activity.js.
+  CREATE TABLE IF NOT EXISTS activity_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id INTEGER NOT NULL REFERENCES clients(id),
+    actor_user_id INTEGER REFERENCES users(id),
+    event_type TEXT NOT NULL,
+    description TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_activity_client ON activity_log(client_id);
 `);
 
 // ---------------------------------------------------------------------------

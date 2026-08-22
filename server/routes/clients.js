@@ -1,6 +1,7 @@
 const db = require('../db');
 const { sendJSON, readBody } = require('../util');
 const plans = require('../services/plans');
+const activity = require('../services/activity');
 
 function loginStatus(client) {
   if (client.linked_user_id) return 'active';
@@ -69,6 +70,7 @@ async function create(req, res, ctx) {
     );
 
   const row = db.prepare('SELECT * FROM clients WHERE id = ?').get(Number(result.lastInsertRowid));
+  activity.log(row.id, ctx.user.userId, 'business_created', `Client added: ${businessName}`);
   sendJSON(res, 201, serialize(row));
 }
 
@@ -112,6 +114,8 @@ function remove(req, res, ctx, clientId) {
     .get(clientId, ctx.user.userId);
   if (!existing) return sendJSON(res, 404, { error: 'Client not found' });
 
+  db.prepare('DELETE FROM notifications WHERE client_id = ?').run(clientId);
+  db.prepare('DELETE FROM activity_log WHERE client_id = ?').run(clientId);
   db.prepare('DELETE FROM compliance_items WHERE client_id = ?').run(clientId);
   db.prepare('DELETE FROM clients WHERE id = ?').run(clientId);
   sendJSON(res, 200, { ok: true });
@@ -155,6 +159,7 @@ async function createMine(req, res, ctx) {
     );
 
   const row = db.prepare('SELECT * FROM clients WHERE id = ?').get(Number(result.lastInsertRowid));
+  activity.log(row.id, ctx.user.userId, 'business_created', `Business created: ${businessName}`);
   sendJSON(res, 201, serialize(row));
 }
 

@@ -14,6 +14,9 @@ const portalRoutes = require('./routes/portal');
 const aiRoutes = require('./routes/ai');
 const accountRoutes = require('./routes/account');
 const exportRoutes = require('./routes/export');
+const suggestionsRoutes = require('./routes/suggestions');
+const activityRoutes = require('./routes/activity');
+const notificationsRoutes = require('./routes/notifications');
 
 const PORT = process.env.PORT || 8787;
 const WEB_DIST = path.join(__dirname, '..', 'web', 'dist');
@@ -76,6 +79,8 @@ const routes = [
   ['PUT', /^\/api\/clients\/(\d+)\/items\/(\d+)$/, requireAccountant(complianceRoutes.update)],
   ['DELETE', /^\/api\/clients\/(\d+)\/items\/(\d+)$/, requireAccountant(complianceRoutes.remove)],
   ['GET', /^\/api\/clients\/(\d+)\/items\/(\d+)\/certificate$/, requireAccountant(complianceRoutes.getCertificate)],
+  ['GET', /^\/api\/clients\/(\d+)\/suggestions$/, requireAccountant(suggestionsRoutes.get)],
+  ['GET', /^\/api\/clients\/(\d+)\/activity$/, requireAccountant(activityRoutes.list)],
 
   ['GET', /^\/api\/dashboard\/summary$/, requireAccountant(dashboardRoutes.summary)],
   ['GET', /^\/api\/dashboard\/export\.csv$/, requireAccountant(exportRoutes.accountantExport)],
@@ -95,6 +100,8 @@ const routes = [
   ['GET', /^\/api\/business\/items\/(\d+)\/certificate$/, requireOwner((req, res, ctx, itemId, query) => complianceRoutes.getCertificate(req, res, ctx, undefined, itemId, query))],
   ['GET', /^\/api\/business\/health$/, requireOwner(complianceRoutes.myHealth)],
   ['GET', /^\/api\/business\/export\.csv$/, requireOwner(exportRoutes.ownerExport)],
+  ['GET', /^\/api\/business\/suggestions$/, requireOwner((req, res, ctx) => suggestionsRoutes.get(req, res, ctx, undefined))],
+  ['GET', /^\/api\/business\/activity$/, requireOwner((req, res, ctx) => activityRoutes.list(req, res, ctx, undefined))],
 
   // --- AI (Feature 1-8) — available to either role ---
   ['POST', /^\/api\/ai\/analyze-certificate$/, requireAuth(aiRoutes.analyzeCertificate)],
@@ -102,6 +109,10 @@ const routes = [
   // --- Account / subscription tier (Free / Pro) — available to either role ---
   ['GET', /^\/api\/account$/, requireAuth(accountRoutes.getAccount)],
   ['POST', /^\/api\/account\/plan$/, requireAuth(accountRoutes.setPlan)],
+
+  // --- Notifications — either role, scoped to the caller's own clients/business ---
+  ['GET', /^\/api\/notifications$/, requireAuth(notificationsRoutes.list)],
+  ['POST', /^\/api\/notifications\/(\d+)\/read$/, requireAuth(notificationsRoutes.markRead)],
 
   // Legacy path, kept working for backward compatibility — same data as
   // GET /api/business now covers, in the original read-only shape.

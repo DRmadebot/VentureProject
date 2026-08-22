@@ -1,15 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from '../router';
-import { api, ApiError, ClientRecord, ComplianceItem, ComplianceItemInput, certificateUrl, AiExtraction } from '../api';
+import { api, ApiError, ClientRecord, ComplianceItem, ComplianceItemInput, certificateUrl, AiExtraction, SuggestionsResponse, ActivityEntry } from '../api';
 import { StatusBadge, LoginStatusBadge } from '../components/Shared';
 import { CertificateField, CertificateFieldValue, ExistingCertificate } from '../components/CertificateField';
 import { AiExtractionReview, AiInsightCard } from '../components/AiComponents';
+import { SuggestionsCard } from '../components/SuggestionsCard';
+import { ActivityLog } from '../components/ActivityLog';
 
 export function ClientDetail({ clientId }: { clientId: number }) {
   const [client, setClient] = useState<ClientRecord | null>(null);
   const [items, setItems] = useState<ComplianceItem[] | null>(null);
+  const [suggestions, setSuggestions] = useState<SuggestionsResponse | null>(null);
+  const [activity, setActivity] = useState<ActivityEntry[] | null>(null);
+  const [showActivity, setShowActivity] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showItemForm, setShowItemForm] = useState(false);
+  const [prefillItem, setPrefillItem] = useState<{ name?: string; category?: string } | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
   const [editingItem, setEditingItem] = useState<ComplianceItem | null>(null);
 
@@ -20,6 +26,8 @@ export function ClientDetail({ clientId }: { clientId: number }) {
       .then((rows) => rows.slice().sort((a, b) => a.daysUntilExpiry - b.daysUntilExpiry))
       .then(setItems)
       .catch((e) => setError(e.message));
+    api.clientSuggestions(clientId).then(setSuggestions).catch(() => {});
+    api.clientActivity(clientId).then(setActivity).catch(() => {});
   }
 
   useEffect(load, [clientId]);
@@ -39,6 +47,11 @@ export function ClientDetail({ clientId }: { clientId: number }) {
     if (!confirm('Delete this compliance item?')) return;
     await api.deleteItem(clientId, itemId);
     load();
+  }
+
+  function handleAddFromSuggestion(name?: string, category?: string) {
+    setPrefillItem({ name, category });
+    setShowItemForm(true);
   }
 
   if (error && !client) return <div className="container"><div className="form-error">{error}</div></div>;
@@ -86,6 +99,8 @@ export function ClientDetail({ clientId }: { clientId: number }) {
       </div>
 
       {error && <div className="form-error">{error}</div>}
+
+      {suggestions && <SuggestionsCard data={suggestions} onAddCompliance={handleAddFromSuggestion} />}
 
       <div className="section-head">
         <h2 style={{ fontSize: 20 }}>Compliance items</h2>
@@ -156,12 +171,27 @@ export function ClientDetail({ clientId }: { clientId: number }) {
         )}
       </div>
 
+      <div className="card card-pad" style={{ marginTop: 24 }}>
+        <div className="section-head">
+          <h2 style={{ fontSize: 16 }}>Activity</h2>
+          <button className="btn-ghost btn" onClick={() => setShowActivity((s) => !s)}>
+            {showActivity ? 'Hide' : 'Show'}
+          </button>
+        </div>
+        {showActivity && (activity ? <ActivityLog entries={activity} /> : <p className="form-note">Loading…</p>)}
+      </div>
+
       {showItemForm && (
         <ItemModal
           clientId={clientId}
-          onClose={() => setShowItemForm(false)}
+          prefill={prefillItem}
+          onClose={() => {
+            setShowItemForm(false);
+            setPrefillItem(null);
+          }}
           onSaved={() => {
             setShowItemForm(false);
+            setPrefillItem(null);
             load();
           }}
         />
@@ -184,19 +214,21 @@ export function ClientDetail({ clientId }: { clientId: number }) {
 function ItemModal({
   clientId,
   item,
+  prefill,
   onClose,
   onSaved,
 }: {
   clientId: number;
   item?: ComplianceItem;
+  prefill?: { name?: string; category?: string } | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [name, setName] = useState(item?.name || '');
+  const [name, setName] = useState(item?.name || prefill?.name || '');
   const [issueDate, setIssueDate] = useState(item?.issueDate || '');
   const [expiryDate, setExpiryDate] = useState(item?.expiryDate || '');
   const [notes, setNotes] = useState(item?.notes || '');
-  const [category, setCategory] = useState(item?.category || '');
+  const [category, setCategory] = useState(item?.category || prefill?.category || '');
   const [certValue, setCertValue] = useState<CertificateFieldValue>({ kind: 'unchanged' });
   const [aiExtraction, setAiExtraction] = useState<AiExtraction | null>(null);
   const [extractedDocumentType, setExtractedDocumentType] = useState(item?.extractedDocumentType || '');

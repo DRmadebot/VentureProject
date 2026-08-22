@@ -3,6 +3,8 @@ const db = require('../db');
 const { sendJSON, readBody, computeStatus, daysUntil, daysLabel } = require('../util');
 const { saveCertificate, certificatePath, deleteCertificateFile, CertificateError } = require('../uploads');
 const ai = require('../services/ai');
+const activity = require('../services/activity');
+const { generateSuggestions, countNeedingReview } = require('../services/suggestions');
 
 // Certificates arrive as base64 JSON (no multipart parser available in this
 // environment), so item create/update need a larger body cap than the 1MB
@@ -117,6 +119,8 @@ async function create(req, res, ctx, explicitId) {
     );
 
   const row = db.prepare('SELECT * FROM compliance_items WHERE id = ?').get(Number(result.lastInsertRowid));
+  activity.log(business.id, ctx.user.userId, 'item_added', `Compliance item added: ${name}`);
+  if (cert) activity.log(business.id, ctx.user.userId, 'certificate_uploaded', `Certificate uploaded for ${name}`);
   sendJSON(res, 201, serialize(row));
 }
 
@@ -181,6 +185,16 @@ async function update(req, res, ctx, explicitId, itemId) {
     itemId
   );
 
+  // Log at most one certificate event plus the general update, not a
+  // field-by-field diff — see services/activity.js on why descriptions
+  // stay generic.
+  if (body.certificate === null) {
+    activity.log(business.id, ctx.user.userId, 'certificate_removed', `Certificate removed from ${name}`);
+  } else if (body.certificate) {
+    activity.log(business.id, ctx.user.userId, 'certificate_uploaded', `Certificate uploaded for ${name}`);
+  }
+  activity.log(business.id, ctx.user.userId, 'item_updated', `${name} updated`);
+
   const row = db.prepare('SELECT * FROM compliance_items WHERE id = ?').get(itemId);
   sendJSON(res, 200, serialize(row));
 }
@@ -194,7 +208,9 @@ function remove(req, res, ctx, explicitId, itemId) {
   if (!existing) return sendJSON(res, 404, { error: 'Compliance item not found' });
 
   deleteCertificateFile(existing.certificate_filename);
+  db.prepare('DELETE FROM notifications WHERE compliance_item_id = ?').run(itemId);
   db.prepare('DELETE FROM compliance_items WHERE id = ?').run(itemId);
+  activity.log(business.id, ctx.user.userId, 'item_removed', `Compliance item removed: ${existing.name}`);
   sendJSON(res, 200, { ok: true });
 }
 
@@ -233,12 +249,23 @@ function getCertificate(req, res, ctx, explicitId, itemId, query) {
 // generatePortfolioSummary() function the accountant dashboard uses, just
 // without a businessCount — that's what switches it to the single-business
 // summary shape (see services/ai.js).
+// Feature 6 — Compliance Health for the owner's single business. Same
+// generatePortfolioSummary() function the accountant dashboard uses, just
+// without a businessCount — that's what switches it to the single-business
+// summary shape (see services/ai.js).
 function myHealth(req, res, ctx) {
   const business = resolveBusiness(ctx, undefined);
   if (!business) return notFound(res);
   const rows = db.prepare('SELECT * FROM compliance_items WHERE client_id = ?').all(business.id);
   const items = rows.map((r) => ({ status: computeStatus(r.expiry_date), daysUntilExpiry: daysUntil(r.expiry_date), name: r.name }));
-  sendJSON(res, 200, ai.generatePortfolioSummary({ items }));
+
+  // Compliance Intelligence — same rules engine and matching logic the
+  // suggestions endpoint uses, so this count can never disagree with what
+  // the owner sees on their own "Areas to Review" list.
+  const suggestions = generateSuggestions(business, rows, computeStatus, daysUntil);
+  const reviewCount = countNeedingReview(suggestions);
+
+  sendJSON(res, 200, ai.generatePortfolioSummary({ items, reviewCount }));
 }
 
 module.exports = { list, create, update, remove, getCertificate, serialize, resolveBusiness, myHealth };

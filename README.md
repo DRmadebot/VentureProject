@@ -30,8 +30,9 @@
 16. [What's tested and how](#whats-tested-and-how)
 17. [Known limitations](#known-limitations)
 18. [Roadmap: what the data model is already ready for](#roadmap-what-the-data-model-is-already-ready-for)
-19. [Troubleshooting](#troubleshooting)
-20. [Naming](#naming)
+19. [Compliance Intelligence, reminders, and activity history](#compliance-intelligence-reminders-and-activity-history)
+20. [Troubleshooting](#troubleshooting)
+21. [Naming](#naming)
 
 ---
 
@@ -991,6 +992,87 @@ section).
 hitting an intentional tier gate, not a bug. Visit `/plan` to switch to
 Pro (no payment required — it's a demo toggle, see
 [Subscription tiers](#subscription-tiers-free--pro)).
+
+---
+
+## Compliance Intelligence, reminders, and activity history
+
+Added in the most recent extension pass. Three related features, all
+deterministic (no LLM decides anything legal), all additive to the
+existing architecture — no new authentication pattern, no second AI
+service, no parallel compliance-item system.
+
+### Areas to Review — the product boundary this was built around
+
+**Venture does not provide legal advice.** `server/services/suggestions.js`
+generates possibilities worth checking, never determinations — the file's
+own header comment documents the approved vocabulary ("Review
+recommended", "Potentially relevant", "Verify applicability with your CA")
+and the banned vocabulary ("you are legally required", "you must have",
+"non-compliant") for anyone editing it later. Rules are keyword-matched
+against `business_type`/`industry`/`location` (already-existing fields, no
+new ones added) — e.g. a Manufacturing business surfaces Factory/Labour,
+Fire NOC, and Pollution Consent; a Retail business doesn't. If an existing
+compliance item's name or category matches a rule, the suggestion shows as
+Documented / Expiring Soon / Expired Document instead of Review
+Recommended — verified by adding a matching GST item and watching a
+suggestion flip status in testing. **"Add Compliance" on a suggestion opens
+the exact same item form every other item goes through** — nothing is
+ever auto-saved as a compliance item from a suggestion. A disclaimer
+(`generateSuggestions`'s companion `DISCLAIMER` constant) renders under
+every suggestions list, on both the owner and accountant sides.
+
+New endpoints: `GET /api/business/suggestions` (owner),
+`GET /api/clients/:id/suggestions` (accountant) — both reuse
+`resolveBusiness()` from `compliance.js`, the same authorization resolver
+every other compliance-item route already uses.
+
+### In-app reminders — generated lazily, deduplicated by the database
+
+No cron exists in this architecture (a single request-driven HTTP
+process), so `server/services/notifications.js` (re)syncs on every
+`GET /api/notifications` call instead of running on a schedule. A `UNIQUE
+(user_id, compliance_item_id, type)` constraint on the `notifications`
+table — not application bookkeeping — is what actually prevents
+duplicates; tested by calling the endpoint three times in a row and
+confirming the count never grows. Thresholds (30/15/7 days, expiry,
+overdue) are each independent, so a business that's ignored the 30-day
+notice still gets a fresh 15-day and 7-day one. Messages are built at read
+time from live data (never frozen at generation time), so "expires in 18
+days" is always accurate, not stale. The `email_sent_at` column exists and
+is never written to — a future email worker could query
+`WHERE email_sent_at IS NULL` without a schema change, satisfying
+"email-ready for later" without building an email pipeline now. Shown via
+a bell icon + panel in the top bar for both roles (`NotificationsBell.tsx`).
+
+### Activity log — generic, non-sensitive descriptions only
+
+`server/services/activity.js` logs a short description (e.g. "Certificate
+uploaded for Fire NOC", "Business created: Acme Textiles") at the exact
+points those things already happen in the existing route handlers —
+`compliance.js`'s create/update/remove, `clients.js`'s business creation,
+`auth.js`'s invite flow. No certificate contents, file paths, or
+field-level diffs are ever logged. Grouped by "Today" / "Yesterday" / date
+in the UI (`ActivityLog.tsx`), matching the spec's example.
+
+### A real bug this surfaced and fixed
+
+Adding `notifications` (referencing `compliance_items` and `clients`) and
+`activity_log` (referencing `clients`) introduced a foreign-key hazard
+that didn't exist before: deleting a compliance item or a whole client
+would fail with `FOREIGN KEY constraint failed` because nothing cleaned up
+the rows now pointing at it. Caught with a direct DB test before it ever
+reached the API, then fixed in both `compliance.js`'s and `clients.js`'s
+`remove()` handlers (delete dependent notifications/activity rows first),
+and reconfirmed by deleting an item and a whole client through the actual
+running API afterward.
+
+### Reporting
+
+CSV export gained one column, "Review Status" — `AI-Extracted — Verify`
+if an item's reserved `extracted_*` columns are populated (from the
+existing AI certificate analysis), `Manually Entered` otherwise. Reuses
+existing data, no new columns, no new export.
 
 ---
 

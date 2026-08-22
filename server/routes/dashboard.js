@@ -1,6 +1,8 @@
 const db = require('../db');
 const { sendJSON, computeStatus, daysUntil } = require('../util');
 const ai = require('../services/ai');
+const { generateSuggestions, countNeedingReview } = require('../services/suggestions');
+const { serialize: serializeClient } = require('./clients');
 
 // Everything here is scoped by joining through clients.accountant_id — an
 // accountant only ever sees rows for clients they own.
@@ -48,9 +50,22 @@ function summary(req, res, ctx) {
 
   urgent.sort((a, b) => a.daysUntilExpiry - b.daysUntilExpiry);
 
+  // Compliance Intelligence — aggregate "areas to review" across every
+  // client in the portfolio. Reuses the exact same rules engine and
+  // matching logic a single client detail page uses (services/suggestions.js),
+  // just run once per client and summed, so a suggestion here can never
+  // disagree with what the accountant sees on that client's own page.
+  const clients = db.prepare('SELECT * FROM clients WHERE accountant_id = ?').all(accountantId);
+  let reviewCount = 0;
+  for (const client of clients) {
+    const clientItems = items.filter((i) => i.client_id === client.id);
+    const suggestions = generateSuggestions(serializeClient(client), clientItems, computeStatus, daysUntil);
+    reviewCount += countNeedingReview(suggestions);
+  }
+
   // Feature 6 — Portfolio Health. Rule-based, computed from the same data
   // above; centralized in services/ai.js so this text is never duplicated.
-  const portfolioHealth = ai.generatePortfolioSummary({ items: aiItems, businessCount: totalClients });
+  const portfolioHealth = ai.generatePortfolioSummary({ items: aiItems, businessCount: totalClients, reviewCount });
 
   sendJSON(res, 200, {
     totalClients,
@@ -58,6 +73,7 @@ function summary(req, res, ctx) {
     active,
     expiringSoon,
     expired,
+    reviewSuggestionsCount: reviewCount,
     urgentItems: urgent,
     portfolioHealth,
   });

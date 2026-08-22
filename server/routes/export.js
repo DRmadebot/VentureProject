@@ -44,6 +44,12 @@ function gate(req, res, ctx) {
   return true;
 }
 
+function reviewStatusLabel(row) {
+  return row.extracted_document_type || row.extracted_certificate_number || row.extracted_issuing_authority
+    ? 'AI-Extracted — Verify'
+    : 'Manually Entered';
+}
+
 // Accountant: every item across every client they manage.
 function accountantExport(req, res, ctx) {
   if (!gate(req, res, ctx)) return;
@@ -58,7 +64,7 @@ function accountantExport(req, res, ctx) {
     )
     .all(ctx.user.userId);
 
-  const out = [toRow(['Client', 'Registration ID', 'Item', 'Category', 'Issue Date', 'Expiry Date', 'Status', 'Days Until Expiry', 'Certificate on File'])];
+  const out = [toRow(['Business', 'Registration ID', 'Compliance Item', 'Category', 'Issue Date', 'Expiry Date', 'Status', 'Days Until Expiry', 'Certificate Available', 'Review Status'])];
   for (const r of rows) {
     const status = computeStatus(r.expiry_date);
     out.push(
@@ -72,6 +78,7 @@ function accountantExport(req, res, ctx) {
         status,
         daysUntil(r.expiry_date),
         r.certificate_filename ? 'Yes' : 'No',
+        reviewStatusLabel(r),
       ])
     );
   }
@@ -87,11 +94,11 @@ function ownerExport(req, res, ctx) {
 
   const rows = db.prepare('SELECT * FROM compliance_items WHERE client_id = ? ORDER BY expiry_date ASC').all(business.id);
 
-  const out = [toRow(['Item', 'Category', 'Issue Date', 'Expiry Date', 'Status', 'Days Until Expiry', 'Certificate on File'])];
+  const out = [toRow(['Compliance Item', 'Category', 'Issue Date', 'Expiry Date', 'Status', 'Days Until Expiry', 'Certificate Available', 'Review Status'])];
   for (const r of rows) {
     const status = computeStatus(r.expiry_date);
     out.push(
-      toRow([r.name, r.category || '', r.issue_date || '', r.expiry_date, status, daysUntil(r.expiry_date), r.certificate_filename ? 'Yes' : 'No'])
+      toRow([r.name, r.category || '', r.issue_date || '', r.expiry_date, status, daysUntil(r.expiry_date), r.certificate_filename ? 'Yes' : 'No', reviewStatusLabel(r)])
     );
   }
   sendCsv(res, `${business.business_name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-compliance-register-${new Date().toISOString().slice(0, 10)}.csv`, out);

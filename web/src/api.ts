@@ -98,6 +98,7 @@ export interface HealthSummary {
   expired: number;
   businessCount?: number;
   businessesNeedingAttention?: number;
+  reviewCount?: number | null;
   highestPriority: string | null;
   summary: string;
   demoMode: boolean;
@@ -109,6 +110,7 @@ export interface DashboardSummary {
   active: number;
   expiringSoon: number;
   expired: number;
+  reviewSuggestionsCount: number;
   urgentItems: Array<{
     id: number;
     clientId: number;
@@ -128,6 +130,62 @@ export interface PortalOverview {
   contactEmail: string | null;
   contactPhone: string | null;
   items: ComplianceItem[];
+}
+
+// --- Compliance Intelligence / "Areas to Review" ---
+// See server/services/suggestions.js for the product boundary this
+// implements: every status here is a possibility to check, never a
+// determination. matchedItemId links a suggestion to a real compliance
+// item when one exists; source is always 'system_suggestion' — nothing
+// here is ever saved as an item on its own, [Add Compliance] opens the
+// same item form every other item goes through.
+export type SuggestionStatus = 'review_recommended' | 'documented' | 'expiring_soon' | 'expired_document';
+
+export interface Suggestion {
+  id: string;
+  name: string;
+  category: string;
+  reason: string;
+  status: SuggestionStatus;
+  statusLabel: string;
+  matchedItemId: number | null;
+  matchedItemName: string | null;
+  daysUntilExpiry: number | null;
+  source: 'system_suggestion';
+}
+
+export interface SuggestionsResponse {
+  suggestions: Suggestion[];
+  needingReviewCount: number;
+  disclaimer: string;
+}
+
+// --- In-app notifications ---
+export type NotificationType = 'expiring_30' | 'expiring_15' | 'expiring_7' | 'expired_today' | 'overdue';
+
+export interface Notification {
+  id: number;
+  type: NotificationType;
+  clientId: number;
+  businessName: string;
+  itemName: string;
+  message: string;
+  isRead: boolean;
+  createdAt: string;
+  status: ItemStatus;
+}
+
+export interface NotificationsResponse {
+  notifications: Notification[];
+  unreadCount: number;
+}
+
+// --- Activity log ---
+export interface ActivityEntry {
+  id: number;
+  eventType: string;
+  description: string;
+  createdAt: string;
 }
 
 class ApiError extends Error {}
@@ -230,6 +288,18 @@ export const api = {
   // --- Health summaries (Feature 6) ---
   myBusinessHealth: () => request<HealthSummary>('GET', '/api/business/health'),
   // dashboardSummary() above already includes portfolioHealth for the accountant.
+
+  // --- Compliance Intelligence / Areas to Review ---
+  myBusinessSuggestions: () => request<SuggestionsResponse>('GET', '/api/business/suggestions'),
+  clientSuggestions: (clientId: number) => request<SuggestionsResponse>('GET', `/api/clients/${clientId}/suggestions`),
+
+  // --- Notifications ---
+  listNotifications: () => request<NotificationsResponse>('GET', '/api/notifications'),
+  markNotificationRead: (id: number) => request<{ ok: true }>('POST', `/api/notifications/${id}/read`),
+
+  // --- Activity log ---
+  myBusinessActivity: () => request<ActivityEntry[]>('GET', '/api/business/activity'),
+  clientActivity: (clientId: number) => request<ActivityEntry[]>('GET', `/api/clients/${clientId}/activity`),
 
   // --- CSV export ---
 };

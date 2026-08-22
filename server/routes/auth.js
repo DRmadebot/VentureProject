@@ -7,6 +7,7 @@ const {
   hashInviteToken,
 } = require('../auth');
 const { sendJSON, setSessionCookie, clearSessionCookie, readBody } = require('../util');
+const activity = require('../services/activity');
 
 function myBusiness(userId) {
   return db.prepare('SELECT id, business_name FROM clients WHERE linked_user_id = ?').get(userId);
@@ -119,6 +120,7 @@ async function inviteClient(req, res, ctx, clientId) {
 
   // In a real deploy this would be emailed to contact_email. For the MVP we
   // return the raw link so the accountant can copy/share it manually.
+  activity.log(client.id, ctx.user.userId, 'owner_invited', `Invite sent for ${client.business_name}`);
   sendJSON(res, 200, {
     inviteUrl: `/activate?token=${raw}&client=${client.id}`,
     expiresAt,

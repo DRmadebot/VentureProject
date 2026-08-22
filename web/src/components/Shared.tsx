@@ -2,6 +2,7 @@ import React from 'react';
 import { Link, useRouter } from '../router';
 import { useAuth } from '../auth-context';
 import { api, ItemStatus } from '../api';
+import { NotificationsBell } from './NotificationsBell';
 
 const STATUS_LABEL: Record<ItemStatus, string> = {
   active: 'Active',
@@ -44,6 +45,7 @@ export function TopBar() {
             )}
             {me.role === 'owner' && <Link to="/portal">Dashboard</Link>}
             <Link to="/plan">Plan</Link>
+            <NotificationsBell />
             <span>{me.role === 'accountant' ? me.firmName : me.businessName}</span>
             <button className="btn-ghost btn" onClick={handleLogout}>
               Log out

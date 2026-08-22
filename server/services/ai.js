@@ -217,7 +217,7 @@ function healthScore({ total, active, expiringSoon, expired }) {
   return Math.round((weighted / total) * 100);
 }
 
-function generatePortfolioSummary({ items, businessCount = null }) {
+function generatePortfolioSummary({ items, businessCount = null, reviewCount = null }) {
   const total = items.length;
   const active = items.filter((i) => i.status === 'active').length;
   const expiringSoon = items.filter((i) => i.status === 'expiring_soon').length;
@@ -247,6 +247,8 @@ function generatePortfolioSummary({ items, businessCount = null }) {
     }
     const businessesNeedingAttention = byClient.size;
 
+    const reviewClause = reviewCount ? ` ${reviewCount} area${reviewCount === 1 ? ' is' : 's are'} recommended for review.` : '';
+
     return {
       score,
       totalItems: total,
@@ -255,14 +257,17 @@ function generatePortfolioSummary({ items, businessCount = null }) {
       expired,
       businessCount,
       businessesNeedingAttention,
+      reviewCount,
       highestPriority,
       summary:
         total === 0
-          ? `No compliance items on file yet across ${businessCount} client${businessCount === 1 ? '' : 's'}.`
-          : `Across your client portfolio: ${businessesNeedingAttention} business${businessesNeedingAttention === 1 ? '' : 'es'} require${businessesNeedingAttention === 1 ? 's' : ''} immediate attention, ${expired} expired certificate${expired === 1 ? '' : 's'} ${expired === 1 ? 'was' : 'were'} detected, and ${expiringSoon} renewal${expiringSoon === 1 ? '' : 's'} ${expiringSoon === 1 ? 'is' : 'are'} due within 30 days.`,
+          ? `No compliance items on file yet across ${businessCount} client${businessCount === 1 ? '' : 's'}.${reviewClause}`
+          : `Across your client portfolio: ${businessesNeedingAttention} business${businessesNeedingAttention === 1 ? '' : 'es'} require${businessesNeedingAttention === 1 ? 's' : ''} immediate attention, ${expired} expired certificate${expired === 1 ? '' : 's'} ${expired === 1 ? 'was' : 'were'} detected, and ${expiringSoon} renewal${expiringSoon === 1 ? '' : 's'} ${expiringSoon === 1 ? 'is' : 'are'} due within 30 days.${reviewClause}`,
       demoMode: isDemoMode(),
     };
   }
+
+  const reviewClauseSingle = reviewCount ? ` ${reviewCount} area${reviewCount === 1 ? ' is' : 's are'} recommended for review.` : '';
 
   // Single-business framing (owner)
   return {
@@ -271,11 +276,12 @@ function generatePortfolioSummary({ items, businessCount = null }) {
     active,
     expiringSoon,
     expired,
+    reviewCount,
     highestPriority,
     summary:
       total === 0
-        ? 'No compliance records on file yet.'
-        : `Your business has ${total} compliance record${total === 1 ? '' : 's'}: ${active} active, ${expiringSoon} expiring soon, ${expired} expired.`,
+        ? `No compliance records on file yet.${reviewClauseSingle}`
+        : `Your business has ${total} compliance record${total === 1 ? '' : 's'}: ${active} active, ${expiringSoon} expiring soon, ${expired} expired.${reviewClauseSingle}`,
     demoMode: isDemoMode(),
   };
 }
